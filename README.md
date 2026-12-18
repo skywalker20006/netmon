@@ -34,10 +34,16 @@
 
 ## Download
 
-Grab `netmon.exe` from the [latest release](https://github.com/skywalker20006/netmon/releases/latest)
-and run it. It's a single ~380 KB file, needs no install, and works on Windows 10/11.
+From the [latest release](https://github.com/skywalker20006/netmon/releases/latest), pick one:
 
-The exe isn't code-signed, so the first time you run it Windows SmartScreen may say
+- **`NETMON-Setup-0.1.0.exe`** (recommended) installs NETMON like any other app. You
+  get a Start menu entry, an optional desktop icon, an optional "start when I sign in",
+  and an uninstaller in Settings → Apps. It installs just for you, so there's no admin
+  prompt.
+- **`netmon.exe`** is the portable version: a single ~380 KB file you can run from
+  anywhere, with nothing installed.
+
+Neither file is code-signed, so the first time you run one, Windows SmartScreen may say
 "Windows protected your PC". Click **More info → Run anyway**, or build it yourself
 (see below).
 
@@ -71,7 +77,12 @@ cargo build --release
 .\target\release\netmon.exe
 ```
 
-To start it with Windows, put a shortcut to `netmon.exe` in `shell:startup`.
+To build the installer too, install [Inno Setup 6](https://jrsoftware.org/isinfo.php)
+and run the following. It writes `dist\NETMON-Setup-<version>.exe`.
+
+```powershell
+ISCC installer\netmon.iss
+```
 
 ## Keys
 
