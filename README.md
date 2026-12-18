@@ -1,12 +1,34 @@
-# NETMON
+<h1 align="center">
+  <img src="assets/netmon.png" width="40" height="40" alt="" align="top">
+  NETMON
+</h1>
 
-A tiny pixel-terminal WiFi data usage monitor for Windows, written in Rust.
+<p align="center"><b>See exactly where your WiFi data goes.</b></p>
 
-<p>
+<p align="center">
+  A tiny, battery-friendly data usage monitor for Windows laptops: every WiFi network
+  you've used, with today, last 7 days and last 30 days, plus a live speed view, in a
+  pixel-terminal look.
+</p>
+
+<p align="center">
+  <a href="https://github.com/skywalker20006/netmon/releases/latest"><img src="https://img.shields.io/badge/download-latest%20release-3dff72?style=for-the-badge&logo=github&logoColor=white&labelColor=555555" alt="Download the latest release"></a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-1b1f24?style=flat-square&labelColor=555555" alt="Windows 10 | 11">
+  <img src="https://img.shields.io/badge/Rust-stable-1b1f24?style=flat-square&logo=rust&logoColor=white&labelColor=555555" alt="Rust stable">
+  <img src="https://img.shields.io/badge/Win32-software%20renderer-1b1f24?style=flat-square&labelColor=555555" alt="Win32, software renderer">
+  <img src="https://img.shields.io/badge/size-~380%20KB-1b1f24?style=flat-square&labelColor=555555" alt="size about 380 KB">
+  <img src="https://img.shields.io/badge/admin%20rights-not%20needed-1b1f24?style=flat-square&labelColor=555555" alt="admin rights not needed">
+  <img src="https://img.shields.io/badge/license-MIT-1b1f24?style=flat-square&labelColor=555555" alt="license MIT">
+</p>
+
+<p align="center">
   <img src="docs/screenshots/main.png" width="49%" alt="Main view: live speed and every saved WiFi network">
   <img src="docs/screenshots/detail.png" width="49%" alt="Detail view: totals and a 30-day daily chart">
 </p>
-<p>
+<p align="center">
   <img src="docs/screenshots/mini.png" width="49%" alt="Mini mode">
 </p>
 
