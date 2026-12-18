@@ -111,3 +111,7 @@ replace every network name with a generic one; the screenshots above were made t
 Source layout: `main.rs` (window, input, power), `net.rs` (Windows usage API, live
 counters, cache, worker thread), `ui.rs` (layouts and themes), `gfx.rs` (canvas and
 upscaler), `font.rs` (pixel font).
+
+## License
+
+[MIT](LICENSE)
