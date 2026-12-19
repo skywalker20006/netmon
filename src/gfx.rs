@@ -135,11 +135,19 @@ fn scan_dim(p: u32) -> u32 {
 /// Nearest-neighbour upscale by an integer factor. With `scan`, the last
 /// sub-row of every logical pixel row is darkened for a CRT look.
 pub fn upscale(src: &Canvas, s: usize, scan: bool, dst: &mut Vec<u32>) {
+    dst.resize(src.w as usize * s * src.h as usize * s, 0);
+    upscale_rows(src, s, scan, dst, 0, src.h);
+}
+
+/// Upscale only logical rows `y0..y1` into an already sized `dst`.
+pub fn upscale_rows(src: &Canvas, s: usize, scan: bool, dst: &mut [u32], y0: i32, y1: i32) {
     let (w, h) = (src.w as usize, src.h as usize);
     let dw = w * s;
-    dst.resize(dw * h * s, 0);
+    if dst.len() < dw * h * s {
+        return;
+    }
     let mut line = vec![0u32; dw];
-    for y in 0..h {
+    for y in (y0.max(0) as usize)..(y1.max(0) as usize).min(h) {
         for (x, &p) in src.px[y * w..(y + 1) * w].iter().enumerate() {
             line[x * s..x * s + s].fill(p);
         }

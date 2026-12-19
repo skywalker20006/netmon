@@ -11,11 +11,28 @@ pub struct Settings {
     pub scan: bool,
     pub pin: bool,
     pub mini: bool,
+    /// The × button hides to the tray instead of quitting.
+    pub close_to_tray: bool,
+    /// Default billing-cycle start day for networks without their own.
+    pub cycle_day: u8,
+    /// The "still running in the tray" notice was shown once already.
+    pub tray_hint: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { x: None, y: None, zoom: 2, theme: 0, scan: true, pin: false, mini: false }
+        Self {
+            x: None,
+            y: None,
+            zoom: 2,
+            theme: 0,
+            scan: true,
+            pin: false,
+            mini: false,
+            close_to_tray: true,
+            cycle_day: 1,
+            tray_hint: false,
+        }
     }
 }
 
@@ -38,6 +55,9 @@ impl Settings {
                 "scanlines" => s.scan = v == "1",
                 "pin" => s.pin = v == "1",
                 "mini" => s.mini = v == "1",
+                "close_to_tray" => s.close_to_tray = v == "1",
+                "cycle_day" => s.cycle_day = v.parse::<u8>().unwrap_or(1).clamp(1, 28),
+                "tray_hint" => s.tray_hint = v == "1",
                 _ => {}
             }
         }
@@ -51,8 +71,15 @@ impl Settings {
             out += &format!("x={x}\ny={y}\n");
         }
         out += &format!(
-            "zoom={}\ntheme={}\nscanlines={}\npin={}\nmini={}\n",
-            self.zoom, self.theme, self.scan as u8, self.pin as u8, self.mini as u8
+            "zoom={}\ntheme={}\nscanlines={}\npin={}\nmini={}\nclose_to_tray={}\ncycle_day={}\ntray_hint={}\n",
+            self.zoom,
+            self.theme,
+            self.scan as u8,
+            self.pin as u8,
+            self.mini as u8,
+            self.close_to_tray as u8,
+            self.cycle_day,
+            self.tray_hint as u8
         );
         let _ = fs::write(p, out);
     }

@@ -3,12 +3,12 @@
   NETMON
 </h1>
 
-<p align="center"><b>See exactly where your WiFi data goes.</b></p>
+<p align="center"><b>See exactly where your data goes.</b></p>
 
 <p align="center">
-  A tiny, battery-friendly data usage monitor for Windows laptops: every WiFi network
-  you've used, with today, last 7 days and last 30 days, plus a live speed view, in a
-  pixel-terminal look.
+  A tiny, battery-friendly data usage monitor for Windows laptops: every WiFi, Ethernet
+  and USB-tethered network you've used, with today, last 7 days and this month, data caps
+  with alerts, per-app usage and a live speed view, in a pixel-terminal look.
 </p>
 
 <p align="center">
@@ -19,28 +19,32 @@
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-1b1f24?style=flat-square&labelColor=555555" alt="Windows 10 | 11">
   <img src="https://img.shields.io/badge/Rust-stable-1b1f24?style=flat-square&logo=rust&logoColor=white&labelColor=555555" alt="Rust stable">
   <img src="https://img.shields.io/badge/Win32-software%20renderer-1b1f24?style=flat-square&labelColor=555555" alt="Win32, software renderer">
-  <img src="https://img.shields.io/badge/size-~380%20KB-1b1f24?style=flat-square&labelColor=555555" alt="size about 380 KB">
+  <img src="https://img.shields.io/badge/size-~510%20KB-1b1f24?style=flat-square&labelColor=555555" alt="size about 510 KB">
   <img src="https://img.shields.io/badge/admin%20rights-not%20needed-1b1f24?style=flat-square&labelColor=555555" alt="admin rights not needed">
   <img src="https://img.shields.io/badge/license-MIT-1b1f24?style=flat-square&labelColor=555555" alt="license MIT">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/main.png" width="49%" alt="Main view: live speed and every saved WiFi network">
-  <img src="docs/screenshots/detail.png" width="49%" alt="Detail view: totals and a 30-day daily chart">
+  <img src="docs/screenshots/main.png" width="49%" alt="Main view: live speed and every saved network, with a data cap bar">
+  <img src="docs/screenshots/detail.png" width="49%" alt="Detail view: totals, data cap and a 30-day daily chart">
 </p>
 <p align="center">
-  <img src="docs/screenshots/mini.png" width="49%" alt="Mini mode">
+  <img src="docs/screenshots/apps.png" width="49%" alt="Per-app usage for a network">
+  <img src="docs/screenshots/months.png" width="49%" alt="Monthly history">
+</p>
+<p align="center">
+  <img src="docs/screenshots/mini.png" width="49%" alt="Mini mode with cap percentage">
 </p>
 
 ## Download
 
 From the [latest release](https://github.com/skywalker20006/netmon/releases/latest), pick one:
 
-- **`NETMON-Setup-0.1.0.exe`** (recommended) installs NETMON like any other app. You
-  get a Start menu entry, an optional desktop icon, an optional "start when I sign in",
-  and an uninstaller in Settings → Apps. It installs just for you, so there's no admin
-  prompt.
-- **`netmon.exe`** is the portable version: a single ~380 KB file you can run from
+- **`NETMON-Setup-<version>.exe`** (recommended) installs NETMON like any other app. You
+  get a Start menu entry, an optional desktop icon, an optional "start in the tray when
+  I sign in", and an uninstaller in Settings → Apps. It installs just for you, so there's
+  no admin prompt.
+- **`netmon.exe`** is the portable version: a single ~510 KB file you can run from
   anywhere, with nothing installed.
 
 Neither file is code-signed, so the first time you run one, Windows SmartScreen may say
@@ -49,20 +53,34 @@ Neither file is code-signed, so the first time you run one, Windows SmartScreen 
 
 ## Features
 
-- Lists every WiFi network this laptop has saved, with data used **today**, over the
-  **last 7 days** and the **last 30 days**.
-- Click a network (or press Enter) for its detail page: down / up / total, a 30-day
-  daily bar chart (hover or ←/→ to inspect any day), average per day and busiest day.
-- **Live view** of the connected WiFi: download and upload speed, a scrolling scope
+- **Every saved network:** WiFi, plus Ethernet, USB tethering and Bluetooth tethering,
+  with data used **today**, over the **last 7 days** and **this month**. Virtual
+  adapters (VPNs, Hyper-V, VirtualBox…) are left out so nothing is counted twice.
+- **Data caps with alerts.** Give any network a daily or monthly cap (press `L`). Its
+  row gets a fill bar that turns amber at 80% and red at 100%, and Windows shows a
+  notification the first time each is crossed in a cycle.
+- **Billing-cycle months.** "This month" can start on the day your plan resets (the 1st
+  to the 28th), set per network or as a default (`M`).
+- **Detail page** for each network, with three tabs:
+  - **Days:** a 30-day daily chart; hover or ←/→ to inspect any day.
+  - **Months:** monthly totals. Windows keeps 60 days of history, and NETMON archives
+    older days itself, so this grows into a full year.
+  - **Apps:** which apps used the data (today, 7 days, this month or 30 days).
+- **Metered badge** when Windows treats a network as metered.
+- **Live view** of the active connection: download and upload speed, a scrolling scope
   graph, session totals, and a "today" figure that ticks up in real time.
-- **Mini mode** (`C`) collapses it into a one-line bar with speeds, today's total and
-  a sparkline.
+- **System tray.** The × button hides NETMON to the tray (switchable with `X`). The tray
+  icon's tooltip shows today's total and cap; click it to show or hide, right-click for
+  a menu.
+- **Global hotkey** `Ctrl+Alt+N` shows or hides it from anywhere.
+- **Mini mode** (`C`) collapses it into a one-line bar with speeds, today's total, cap
+  percentage and a sparkline.
 - Retro look: hand-drawn 5×7 pixel font, hard-edged pixels, optional CRT scanlines,
   three phosphor themes (green, amber, ice).
 
 <p>
+  <img src="docs/screenshots/cap.png" width="49%" alt="Data cap editor">
   <img src="docs/screenshots/theme-amber.png" width="49%" alt="Amber theme">
-  <img src="docs/screenshots/theme-ice.png" width="49%" alt="Ice theme, a past day selected">
 </p>
 
 ## Build from source
@@ -76,6 +94,8 @@ cargo build --release
 ```powershell
 .\target\release\netmon.exe
 ```
+
+Add `--tray` to start hidden in the tray.
 
 To build the installer too, install [Inno Setup 6](https://jrsoftware.org/isinfo.php)
 and run the following. It writes `dist\NETMON-Setup-<version>.exe`.
@@ -91,59 +111,78 @@ ISCC installer\netmon.iss
 | ↑ ↓ | select network |
 | Enter | open details |
 | Esc | back |
-| ← → | pick a day (details) |
+| Tab, 1 2 3 | days / months / apps (details) |
+| ← → | pick a day, month or app period |
+| L | data cap and month start for the selected network |
 | C | mini mode |
 | P | pin on top |
 | T | cycle theme |
 | S | scanlines on/off |
 | Z, + / − | pixel size |
+| M | default day months start on |
+| X | × button: hide to tray or quit |
 | R | re-read all networks |
+| Ctrl+Alt+N | show / hide from anywhere |
 | H | help |
 | Q | quit |
 
 Drag the title bar to move the window. Title-bar buttons: `?` help, `◇` pin,
-`▾` mini mode, `_` minimise, `×` close. Position and look are remembered in
-`%LOCALAPPDATA%\netmon\settings.ini`.
+`▾` mini mode, `_` minimise, `×` close (to the tray by default). Settings live in
+`%LOCALAPPDATA%\netmon\settings.ini`, and caps in `plans.txt` next to it.
 
 ## Where the numbers come from
 
 - **History** comes from Windows' own per-network usage records
   (`ConnectionProfile.GetNetworkUsageAsync`), the same data as Settings → Network &
-  internet → Data usage. So it includes usage from before NETMON was installed, as
-  far back as Windows keeps it (30 days are shown).
-- **Live speed** comes from the WiFi adapter's byte counters (`GetIfEntry2`).
+  internet → Data usage. So it includes usage from before NETMON was installed, as far
+  back as Windows keeps it (60 days). Older days are kept in NETMON's own archive.
+- **Per-app usage** comes from the same records
+  (`ConnectionProfile.GetAttributedNetworkUsageAsync`). App names are read from each
+  exe's own description.
+- **Live speed** comes from the active adapter's byte counters (`GetIfEntry2`).
 - **Today** for the connected network = Windows' figure + adapter bytes counted since
   that figure was read. In testing, the two sources agreed to within about 3%.
 
 ## Battery
 
 - No GPU and no UI framework. It is raw Win32 plus a software renderer drawing about
-  63k logical pixels, which takes ~0.04 ms to draw and ~0.2 ms to upscale per frame.
+  66k logical pixels, which takes ~0.03 ms to draw and ~0.1 ms to upscale per frame.
 - One repaint per second on a *coalescable* timer, so Windows can batch the wakeup
-  with others. The timer is killed while minimised or while the display is off.
-- Asking Windows for usage history is slow (~0.6 s of system-service time per
+  with others. Each second only the parts that change (the live strip, the connected
+  network's row and the clock) are redrawn and handed to the compositor; the rest of
+  the window is left alone until its data changes. Nothing runs at all while it's hidden in the tray, minimised, or the
+  display is off. The only exception: if you've set a data cap, it checks once every
+  5 minutes while hidden, so alerts still arrive.
+- Asking Windows for usage history is slow (~0.5 s of system-service time per
   network), so:
   - all networks are read only at startup, when saved networks change, or when you
     press `R`;
   - after that, only the connected network is re-read, every 10 minutes or when you
     join or leave a network;
-  - the full list is cached in `%LOCALAPPDATA%\netmon\usage.bin`, so startup shows
-    data instantly.
+  - per-app usage is read only when you open the Apps tab, and kept for 5 minutes;
+  - everything is cached in `%LOCALAPPDATA%\netmon\usage.bin`, so startup shows data
+    instantly.
+- The tray tooltip is only refreshed when you hover the icon, and the global hotkey is
+  handled by Windows, so neither costs anything while idle.
 - The process runs in Windows' EcoQoS "efficiency mode", and the worker thread runs in
   background mode.
 
-Measured on a laptop with 18 saved networks (release build): about 0.05% of one CPU
-core while visible, 0 ms of CPU over 30 s while minimised, and 4.5 MB private memory.
+Measured on a laptop with 19 saved networks (release build, exact CPU cycle counts
+over 2-minute runs, alternating with v0.1.0): while visible, v0.2 averages about 51 ms
+of CPU per minute (~0.04% of one core) against 65 ms for v0.1.0. It uses 0 ms of CPU
+while hidden in the tray or minimised, and about 5 MB of private memory.
 
 ## Dev
 
 `netmon.exe --snapshot <dir>` renders every screen with real data to BMP files and
 writes query/render timings to `log.txt`, without opening a window. Add `--demo` to
-replace every network name with a generic one; the screenshots above were made this way.
+replace every network and app name with a generic one; the screenshots above were made
+this way.
 
-Source layout: `main.rs` (window, input, power), `net.rs` (Windows usage API, live
-counters, cache, worker thread), `ui.rs` (layouts and themes), `gfx.rs` (canvas and
-upscaler), `font.rs` (pixel font).
+Source layout: `main.rs` (window, tray, hotkey, input, power), `net.rs` (Windows usage
+API, live counters, archive and cache, worker thread), `plan.rs` (data caps and billing
+cycles), `ui.rs` (layouts and themes), `gfx.rs` (canvas and upscaler), `font.rs` (pixel
+font).
 
 ## License
 
