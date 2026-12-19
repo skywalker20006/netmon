@@ -1,6 +1,6 @@
 [package]
 name = "netmon"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "Tiny pixel-terminal WiFi data usage monitor for Windows"
 repository = "https://github.com/skywalker20006/netmon"

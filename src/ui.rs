@@ -2,9 +2,11 @@
 //! (days / months / apps), the data cap editor, the mini bar and the help
 //! overlay, drawn onto a small logical canvas.
 
+use std::time::Instant;
+
 use crate::gfx::{tw, Canvas};
 use crate::net::{self, key_parts, DateKey, Days, Kind, Live, Net, Snapshot, DAYS};
-use crate::plan::{self, ordinal, Period, Plan, Plans, LIMITS};
+use crate::plan::{self, ordinal, Pace, Period, Plan, Plans, LIMITS};
 use crate::settings::Settings;
 
 pub const W: i32 = 272;
@@ -14,9 +16,6 @@ pub const TITLE_H: i32 = 12;
 pub const ROWS: usize = 10;
 const ROW_H: i32 = 11;
 const LIST_Y: i32 = 117;
-/// Bottom of what changes every second on the main view: the live strip and
-/// the first two rows of the list (where connected networks sort).
-pub const LIVE_END: i32 = LIST_Y + 2 * ROW_H - 1;
 const COL: [i32; 3] = [160, 210, 262];
 /// Top of the tab content on the detail page.
 const TAB_Y: i32 = 127;
@@ -76,8 +75,15 @@ pub enum Act {
     EdSave,
     EdRemove,
     EdCancel,
+    /// Hide or show again the selected network.
+    Hide,
     Key(char),
 }
+
+/// Pseudo key for "hide / unhide" lines in the help overlay (the DEL key).
+pub const KEY_HIDE: char = '\u{7f}';
+/// Window opacity steps, in percent.
+pub const OPACITY: [u8; 7] = [100, 90, 80, 70, 60, 50, 40];
 
 #[derive(Clone, Copy)]
 pub struct Hit {
@@ -146,6 +152,13 @@ pub struct Ui {
     pub zoom: u32,
     pub close_to_tray: bool,
     pub hotkey_ok: bool,
+    /// List hidden networks too (dimmed), so they can be shown again.
+    pub show_hidden: bool,
+    /// Window opacity in percent, for the full window and the mini bar.
+    pub opacity: u8,
+    pub opacity_mini: u8,
+    /// Short message shown in the footer for a few seconds.
+    pub notice: Option<(String, Instant)>,
     pub mouse: Option<(i32, i32)>,
     pub blink: bool,
     pub hits: Vec<Hit>,
@@ -170,10 +183,40 @@ impl Ui {
             zoom: s.zoom,
             close_to_tray: s.close_to_tray,
             hotkey_ok: false,
+            show_hidden: false,
+            opacity: s.opacity,
+            opacity_mini: s.opacity_mini,
+            notice: None,
             mouse: None,
             blink: true,
             hits: Vec::with_capacity(64),
         }
+    }
+
+    /// Opacity for the current mode, in percent.
+    pub fn alpha(&self) -> u8 {
+        if self.mini {
+            self.opacity_mini
+        } else {
+            self.opacity
+        }
+    }
+
+    /// Step the current mode's opacity down, wrapping back to 100 %.
+    pub fn next_opacity(&mut self) -> u8 {
+        let cur = self.alpha();
+        let i = OPACITY.iter().position(|&o| o == cur).map_or(0, |i| (i + 1) % OPACITY.len());
+        let o = OPACITY[i];
+        if self.mini {
+            self.opacity_mini = o;
+        } else {
+            self.opacity = o;
+        }
+        o
+    }
+
+    pub fn notify(&mut self, s: impl Into<String>) {
+        self.notice = Some((s.into(), Instant::now()));
     }
 
     pub fn hit(&self, x: i32, y: i32) -> Option<Act> {
@@ -338,9 +381,10 @@ fn level_color(th: &Theme, level: u8) -> u32 {
 
 // --------------------------------------------------------------- model ----
 
-/// Connected networks first, then by 30-day total, then by name.
-pub fn order(snap: &Snapshot) -> Vec<usize> {
-    let mut v: Vec<usize> = (0..snap.nets.len()).collect();
+/// Networks in list order: connected first, then by 30-day total, then by
+/// name. Hidden networks are left out unless `all`.
+pub fn order(snap: &Snapshot, plans: &Plans, all: bool) -> Vec<usize> {
+    let mut v: Vec<usize> = (0..snap.nets.len()).filter(|&i| all || !plans.is_hidden(&snap.nets[i].id())).collect();
     let tot = |n: &Net| {
         let (d, u) = net::sum_days(&n.days, DAYS);
         d + u
@@ -400,6 +444,57 @@ fn cap_state(n: &Net, d: &Days, snap: &Snapshot, plans: &Plans) -> Option<(u64, 
     Some((used, p.limit, plan::level(used, p.limit)))
 }
 
+/// How much of today has passed (0..=1).
+pub fn today_frac(snap: &Snapshot) -> f64 {
+    if snap.day0 == 0 {
+        return 0.5;
+    }
+    ((net::now_ticks() - snap.day0) as f64 / net::DAY as f64).clamp(0.0, 1.0)
+}
+
+/// The forecast line: text, and 0 = fine, 1 = on pace to pass the cap,
+/// 2 = already over it.
+fn pace_line(p: &Plan, used: u64, pace: Pace) -> (String, u8) {
+    let over = p.limit > 0 && used >= p.limit;
+    let (by, hit) = match pace {
+        Pace::Quiet => return ("NO RECENT USAGE TO PROJECT".into(), 0),
+        Pace::Month { end, last_day, hit } => {
+            (format!("~{} BY {}", bytes(end), date_str(last_day)), hit.map(date_str))
+        }
+        Pace::Day { end, hit } => {
+            (format!("~{} BY MIDNIGHT", bytes(end)), hit.map(|(h, m)| format!("{h:02}:{m:02}")))
+        }
+    };
+    let end = match pace {
+        Pace::Month { end, .. } | Pace::Day { end, .. } => end,
+        Pace::Quiet => 0,
+    };
+    if over {
+        (format!("CAP REACHED · {by}"), 2)
+    } else if let Some(h) = hit {
+        (format!("CAP HIT ~{h} · {by}"), 1)
+    } else if p.limit > 0 {
+        (format!("{by} · {}% OF CAP", end * 100 / p.limit), 0)
+    } else {
+        (by, 0)
+    }
+}
+
+fn title_case(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut first = true;
+    for ch in s.chars() {
+        if ch.is_ascii_alphabetic() {
+            out.push(if first { ch } else { ch.to_ascii_lowercase() });
+            first = false;
+        } else {
+            out.push(ch);
+            first = true;
+        }
+    }
+    out
+}
+
 /// Text for the tray icon's tooltip (max 127 characters).
 pub fn tray_tip(snap: &Snapshot, live: &Live, plans: &Plans) -> String {
     let Some(n) = current_net(snap) else {
@@ -410,13 +505,25 @@ pub fn tray_tip(snap: &Snapshot, live: &Live, plans: &Plans) -> String {
     let (md, mu) = plan::sum_since(n, &d, &snap.labels, month_start(snap, &p));
     let mut s = format!(
         "NETMON · {}\nToday {} · Month {}",
-        trunc(&n.name, 40),
+        trunc(&n.name, 28),
         bytes(d[DAYS - 1].0 + d[DAYS - 1].1),
         bytes(md + mu)
     );
     if let Some((used, limit, _)) = cap_state(n, &d, snap, plans) {
         let per = if p.period == Period::Day { "day" } else { "month" };
         s += &format!("\nCap {}% of {}/{}", used * 100 / limit.max(1), limit_str(limit), per);
+    }
+    if n.loaded {
+        let line = match plan::pace(&p, n, &d, &snap.labels, today_frac(snap)) {
+            Pace::Quiet => None,
+            Pace::Month { hit: Some(k), .. } if p.limit > 0 => Some(format!("cap hit ~{}", title_case(&date_str(k)))),
+            Pace::Month { end, last_day, .. } => Some(format!("~{} by {}", bytes(end), title_case(&date_str(last_day)))),
+            Pace::Day { hit: Some((h, m)), .. } if p.limit > 0 => Some(format!("cap hit ~{h:02}:{m:02}")),
+            Pace::Day { end, .. } => Some(format!("~{} by midnight", bytes(end))),
+        };
+        if let Some(l) = line {
+            s += &format!("\nPace: {l}");
+        }
     }
     s
 }
@@ -597,14 +704,28 @@ fn main_view(c: &mut Canvas, ui: &mut Ui, snap: &Snapshot, live: &Live, plans: &
 
     // ---- network table
     let y = 106;
-    c.text(13, y, "NETWORK", th.dim);
+    let hidden = snap.nets.iter().filter(|n| plans.is_hidden(&n.id())).count();
+    if ui.show_hidden && hidden > 0 {
+        c.text(13, y, "ALL NETWORKS", th.acc);
+    } else {
+        let x = c.text(13, y, "NETWORK", th.dim) + 6;
+        if hidden > 0 {
+            c.text(x, y, &format!("+{hidden} HIDDEN"), th.dim);
+        }
+    }
     c.text_r(COL[0], y, "TODAY", th.dim);
     c.text_r(COL[1], y, "7 DAYS", th.dim);
     c.text_r(COL[2], y, "MONTH", th.dim);
 
-    let order = order(snap);
+    let order = order(snap, plans, ui.show_hidden);
     if order.is_empty() {
-        let msg = if snap.busy { "READING USAGE RECORDS…" } else { "NO SAVED NETWORKS" };
+        let msg = if snap.busy {
+            "READING USAGE RECORDS…"
+        } else if hidden > 0 {
+            "ALL NETWORKS HIDDEN · V SHOWS THEM"
+        } else {
+            "NO SAVED NETWORKS"
+        };
         c.text_c(W / 2, LIST_Y + 36, msg, th.dim);
         return;
     }
@@ -623,6 +744,7 @@ fn main_view(c: &mut Canvas, ui: &mut Ui, snap: &Snapshot, live: &Live, plans: &
         }, md + mu];
         let cap = cap_state(net, &d, snap, plans);
         let selected = ui.sel.as_deref() == Some(id.as_str());
+        let hidden = plans.is_hidden(&id);
         let (rx, ry, rw) = (4, y - 2, W - 12);
         let hovered = ui.hov(rx, ry, rw, ROW_H);
         let quiet = net::sum_days(&d, DAYS).0 + net::sum_days(&d, DAYS).1 == 0 && vals[2] == 0;
@@ -633,11 +755,13 @@ fn main_view(c: &mut Canvas, ui: &mut Ui, snap: &Snapshot, live: &Live, plans: &
             if hovered {
                 c.rect(rx, ry, rw, ROW_H, th.panel);
             }
-            let base = if quiet { th.dim } else { th.fg };
-            (if net.connected { th.hi } else { base }, base)
+            let base = if quiet || hidden { th.dim } else { th.fg };
+            (if net.connected && !hidden { th.hi } else { base }, base)
         };
         if selected {
             c.glyph(6, y, '►', th.bg, 1);
+        } else if hidden {
+            c.glyph(6, y, '×', th.dim, 1);
         }
         let wired = net.kind != Kind::Wifi;
         let room = if wired { 17 - net.kind.tag().len() - 1 } else { 17 };
@@ -737,7 +861,15 @@ fn detail_view(c: &mut Canvas, ui: &mut Ui, snap: &Snapshot, live: &Live, plans:
     if net.metered {
         x = badge(c, x, y, "METERED", th.caution, th.bg);
     }
-    let _ = x;
+    // hide / unhide (click, or DEL)
+    let label = if plans.is_hidden(&id) { "UNHIDE" } else { "HIDE" };
+    let w = tw(label) + 4;
+    if ui.hov(x, y - 2, w, 11) {
+        badge(c, x, y, label, th.fg, th.bg);
+    } else {
+        tag(c, x, y, label, th.dim);
+    }
+    ui.push(x, y - 2, w, 11, Act::Hide);
     match &snap.current {
         Some(cur) if snap.is_current(net) => {
             let mut r = W - 6;
@@ -756,7 +888,7 @@ fn detail_view(c: &mut Canvas, ui: &mut Ui, snap: &Snapshot, live: &Live, plans:
 
     // ---- totals table
     let cols = [122, 190, 262];
-    let y = 41;
+    let y = 40;
     c.text_r(cols[0], y, "↓ DOWN", th.dim);
     c.text_r(cols[1], y, "↑ UP", th.dim);
     c.text_r(cols[2], y, "Σ TOTAL", th.dim);
@@ -769,15 +901,27 @@ fn detail_view(c: &mut Canvas, ui: &mut Ui, snap: &Snapshot, live: &Live, plans:
         ("30 DAYS".to_string(), net::sum_days(&d, DAYS)),
     ];
     for (k, (label, (dn, up))) in rows.iter().enumerate() {
-        let yy = 52 + k as i32 * 11;
+        let yy = 50 + k as i32 * 10;
         c.text(8, yy, label, th.dim);
         c.text_r(cols[0], yy, &bytes(*dn), th.fg);
         c.text_r(cols[1], yy, &bytes(*up), th.acc);
         c.text_r(cols[2], yy, &bytes(dn + up), th.hi);
     }
 
+    // ---- forecast: where this period is heading at the current pace
+    let y = 101;
+    c.text(6, y, "PACE", th.dim);
+    if net.loaded {
+        let (used, _) = plan::used(&p, net, &d, &snap.labels);
+        let pace = plan::pace(&p, net, &d, &snap.labels, today_frac(snap));
+        let (s, lvl) = pace_line(&p, used, pace);
+        c.text(36, y, &s, level_color(th, lvl));
+    } else {
+        c.text(36, y, "…", th.dim);
+    }
+
     // ---- data cap line (click to edit)
-    let y = 98;
+    let y = 91;
     let hv = ui.hov(4, y - 3, W - 8, 12);
     if hv {
         c.rect(4, y - 3, W - 8, 12, th.panel);
@@ -991,7 +1135,10 @@ fn apps_tab(c: &mut Canvas, ui: &mut Ui, snap: &Snapshot, plans: &Plans, id: &st
 fn footer(c: &mut Canvas, ui: &Ui, snap: &Snapshot, th: &Theme, hint: &str) {
     let y = c.h - 11;
     c.hline(4, y - 4, c.w - 8, th.grid);
-    if let Some(e) = &snap.error {
+    let notice = ui.notice.as_ref().filter(|(_, t)| t.elapsed().as_secs() < 5);
+    if let Some((s, _)) = notice {
+        c.text(6, y, &trunc(s, 36), th.hi);
+    } else if let Some(e) = &snap.error {
         c.text(6, y, &trunc(e, 30), th.warn);
     } else {
         c.text(6, y, hint, th.dim);
@@ -1118,15 +1265,17 @@ fn help(c: &mut Canvas, ui: &mut Ui, plans: &Plans, th: &Theme) {
     let (x, y, w, h) = (10, 20, W - 20, 212);
     modal(c, ui, x, y, w, h, "KEYS", th);
     let hotkey = if ui.hotkey_ok { "show / hide from anywhere" } else { "in use by another app" };
-    let lines: [(&str, String, Option<char>); 16] = [
-        ("↑ ↓", "select network".into(), None),
-        ("ENTER", "open details".into(), None),
-        ("ESC", "back".into(), None),
-        ("TAB", "days / months / apps".into(), None),
-        ("← →", "pick day, month or period".into(), None),
+    let hidden = plans.hidden_count();
+    let lines: [(&str, String, Option<char>); 17] = [
+        ("↑ ↓ ENTER", "select · open details".into(), None),
+        ("TAB ← →", "views · day, month, period".into(), None),
         ("L", "data cap & month start".into(), Some('l')),
+        ("DEL", "hide / unhide network".into(), Some(KEY_HIDE)),
+        ("V", format!("hidden networks: {} ({hidden})", if ui.show_hidden { "SHOWN" } else { "OFF" }), Some('v')),
+        ("E", "export usage to CSV".into(), Some('e')),
         ("C", "mini mode".into(), Some('c')),
         ("P", format!("pin on top: {}", if ui.pinned { "ON" } else { "OFF" }), Some('p')),
+        ("O", format!("opacity: {}%", ui.alpha()), Some('o')),
         ("T", format!("theme: {}", th.name), Some('t')),
         ("S", format!("scanlines: {}", if ui.scan { "ON" } else { "OFF" }), Some('s')),
         ("Z + -", format!("pixel size: x{}", ui.zoom), Some('z')),

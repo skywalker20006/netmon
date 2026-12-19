@@ -112,7 +112,7 @@ pub struct Net {
 }
 
 impl Net {
-    fn new(name: &str, kind: Kind) -> Self {
+    pub fn new(name: &str, kind: Kind) -> Self {
         Net {
             name: name.to_string(),
             kind,

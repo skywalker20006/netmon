@@ -7,6 +7,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod export;
 mod font;
 mod gfx;
 mod net;
@@ -22,11 +23,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use windows::core::{w, BOOL, GUID, PCWSTR};
-use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateBitmap, EndPaint, GetMonitorInfoW, InvalidateRect, MonitorFromPoint, MonitorFromWindow,
-    SetDIBitsToDevice, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-    MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY, PAINTSTRUCT,
+    RedrawWindow, SetDIBitsToDevice, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY, PAINTSTRUCT, RDW_ALLCHILDREN, RDW_ERASE,
+    RDW_FRAME, RDW_INVALIDATE,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::{RegisterPowerSettingNotification, POWERBROADCAST_SETTING};
@@ -62,6 +64,7 @@ const MENU_SHOW: usize = 1;
 const MENU_MINI: usize = 2;
 const MENU_PIN: usize = 3;
 const MENU_QUIT: usize = 4;
+const MENU_EXPORT: usize = 5;
 const GUID_CONSOLE_DISPLAY_STATE: GUID = GUID::from_u128(0x6fe69556_704a_47a0_8f24_c28d936fda47);
 
 enum Fx {
@@ -71,6 +74,8 @@ enum Fx {
     Top(bool),
     Show,
     Hide,
+    Opacity(u8),
+    Reveal(std::path::PathBuf),
     TrayMenu { x: i32, y: i32, visible: bool, pinned: bool, mini: bool },
 }
 
@@ -81,10 +86,12 @@ struct App {
     live: Live,
     canvas: gfx::Canvas,
     screen: Vec<u32>,
-    /// Next paint must refresh the whole screen buffer.
+    /// Next paint must redraw and refresh the whole screen buffer.
     full_paint: std::cell::Cell<bool>,
     /// Otherwise only these logical row ranges changed.
     rows: Vec<(i32, i32)>,
+    /// The logical frame currently on screen, to find the rows that change.
+    shown: Vec<u32>,
     tx: Sender<Cmd>,
     inbox: Arc<Mutex<Option<Snapshot>>>,
     plans: plan::Plans,
@@ -149,29 +156,56 @@ impl App {
         (ui::W * p, self.ui.height() * p)
     }
 
-    fn invalidate(&self) {
+    /// Repaint the whole window on the next paint. Needed only when the
+    /// picture changes without the frame itself changing (scanlines on/off,
+    /// a new size) or while hidden.
+    fn invalidate_all(&self) {
         self.full_paint.set(true);
         unsafe {
             let _ = InvalidateRect(Some(self.hwnd), None, false);
         }
     }
 
-    /// The once-a-second refresh: on the main view only the live strip (and
-    /// the connected network's row) and the clock change, so only those rows
-    /// are redrawn and copied to the screen.
-    fn invalidate_live(&mut self) {
-        if self.ui.mini || self.ui.view != View::Main || self.ui.help || self.ui.editor.is_some() {
-            return self.invalidate();
+    /// Draw the frame now and compare it with what is on screen, row by row:
+    /// only rows that actually changed are upscaled and handed to Windows.
+    /// Once a second that is usually just the speed readouts, graph, a value
+    /// or two and the clock; a hover moves one highlight. Nothing is drawn
+    /// while the window is hidden.
+    fn invalidate(&mut self) {
+        if !self.visible() || self.full_paint.get() {
+            return self.invalidate_all();
+        }
+        let h = self.ui.height();
+        self.canvas.resize(ui::W, h);
+        ui::render(&mut self.canvas, &mut self.ui, &self.snap, &self.live, &self.plans);
+        if self.shown.len() != self.canvas.px.len() {
+            return self.invalidate_all();
+        }
+        let w = ui::W as usize;
+        let (cur, shown) = (&self.canvas.px, &mut self.shown);
+        let row = |y: usize| y * w..(y + 1) * w;
+        let (mut y, rows) = (0, h as usize);
+        let mut bands = Vec::new();
+        while y < rows {
+            if cur[row(y)] == shown[row(y)] {
+                y += 1;
+                continue;
+            }
+            let y0 = y;
+            while y < rows && cur[row(y)] != shown[row(y)] {
+                y += 1;
+            }
+            shown[y0 * w..y * w].copy_from_slice(&cur[y0 * w..y * w]);
+            bands.push((y0 as i32, y as i32));
         }
         let px = self.px();
-        let h = self.ui.height();
-        for (y0, y1) in [(ui::TITLE_H, ui::LIVE_END), (h - 15, h)] {
-            self.rows.push((y0, y1));
+        for &(y0, y1) in &bands {
             let r = RECT { left: 0, top: y0 * px, right: ui::W * px, bottom: y1 * px };
             unsafe {
                 let _ = InvalidateRect(Some(self.hwnd), Some(&r), false);
             }
         }
+        self.rows.extend(bands);
     }
 
     fn window_rect(&self) -> RECT {
@@ -366,7 +400,7 @@ impl App {
         }
         self.snap = s;
         if self.auto_sel || self.ui.sel.is_none() {
-            self.ui.sel = ui::order(&self.snap).first().map(|&i| self.snap.nets[i].id());
+            self.ui.sel = self.order().first().map(|&i| self.snap.nets[i].id());
         }
         if let (Some(a), Some(r)) = (&self.snap.apps, &self.apps_req) {
             if &a.id == &r.0 && a.back == r.1 {
@@ -396,14 +430,21 @@ impl App {
     }
 
     fn paint(&mut self) {
-        let h = self.ui.height();
-        self.canvas.resize(ui::W, h);
-        ui::render(&mut self.canvas, &mut self.ui, &self.snap, &self.live, &self.plans);
+        let lh = self.ui.height();
         let px = self.px() as usize;
-        let (w, h) = (ui::W as usize * px, h as usize * px);
-        if self.full_paint.replace(false) || self.screen.len() != w * h {
+        let (w, h) = (ui::W as usize * px, lh as usize * px);
+        let full = self.full_paint.replace(false)
+            || self.screen.len() != w * h
+            || self.shown.len() != (ui::W * lh) as usize;
+        if full {
+            self.canvas.resize(ui::W, lh);
+            ui::render(&mut self.canvas, &mut self.ui, &self.snap, &self.live, &self.plans);
             gfx::upscale(&self.canvas, px, self.ui.scan, &mut self.screen);
+            self.shown.clear();
+            self.shown.extend_from_slice(&self.canvas.px);
         } else {
+            // The frame was drawn when it was invalidated; bring just the
+            // rows that changed up to screen size.
             for &(y0, y1) in &self.rows {
                 gfx::upscale_rows(&self.canvas, px, self.ui.scan, &mut self.screen, y0, y1);
             }
@@ -412,19 +453,26 @@ impl App {
         unsafe {
             let mut ps = PAINTSTRUCT::default();
             let hdc = BeginPaint(self.hwnd, &mut ps);
-            let bmi = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: w as i32,
-                    biHeight: -(h as i32),
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB.0,
+            // Copy only the rows being painted.
+            let top = (ps.rcPaint.top.max(0) as usize).min(h);
+            let bottom = (ps.rcPaint.bottom.max(0) as usize).min(h);
+            if bottom > top {
+                let n = bottom - top;
+                let bmi = BITMAPINFO {
+                    bmiHeader: BITMAPINFOHEADER {
+                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: w as i32,
+                        biHeight: -(n as i32),
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        biCompression: BI_RGB.0,
+                        ..Default::default()
+                    },
                     ..Default::default()
-                },
-                ..Default::default()
-            };
-            SetDIBitsToDevice(hdc, 0, 0, w as u32, h as u32, 0, 0, 0, h as u32, self.screen.as_ptr() as *const c_void, &bmi, DIB_RGB_COLORS);
+                };
+                let bits = self.screen[top * w..].as_ptr() as *const c_void;
+                SetDIBitsToDevice(hdc, 0, top as i32, w as u32, n as u32, 0, 0, 0, n as u32, bits, &bmi, DIB_RGB_COLORS);
+            }
             let _ = EndPaint(self.hwnd, &ps);
         }
     }
@@ -436,9 +484,62 @@ impl App {
 
     // ----------------------------------------------------------- input ----
 
+    /// Networks as listed right now.
+    fn order(&self) -> Vec<usize> {
+        ui::order(&self.snap, &self.plans, self.ui.show_hidden)
+    }
+
+    /// Hide the selected network, or show it again.
+    fn toggle_hide(&mut self) {
+        let Some(id) = self.ui.sel.clone() else { return };
+        let before = self.order();
+        let pos = before.iter().position(|&i| self.snap.nets[i].id() == id);
+        let hidden = self.plans.toggle_hidden(&id);
+        self.plans.save();
+        if hidden {
+            self.ui.notify("HIDDEN · V LISTS HIDDEN NETWORKS");
+            if !self.ui.show_hidden {
+                // Out of the list now: select its neighbour instead.
+                self.ui.view = View::Main;
+                self.auto_sel = false;
+                let after = self.order();
+                let next = pos.map(|p| p.min(after.len().saturating_sub(1)));
+                self.ui.sel = next.and_then(|p| after.get(p)).map(|&i| self.snap.nets[i].id());
+            }
+        } else {
+            self.ui.notify("SHOWN IN THE LIST AGAIN");
+        }
+    }
+
+    fn toggle_show_hidden(&mut self) {
+        self.ui.show_hidden = !self.ui.show_hidden;
+        let order = self.order();
+        let listed = self.ui.sel.as_ref().is_some_and(|s| order.iter().any(|&i| &self.snap.nets[i].id() == s));
+        if !listed {
+            self.ui.view = View::Main;
+            self.ui.sel = order.first().map(|&i| self.snap.nets[i].id());
+        }
+        if self.plans.hidden_count() == 0 {
+            self.ui.notify("NO HIDDEN NETWORKS · DEL HIDES ONE");
+        }
+    }
+
+    fn export(&mut self, fx: &mut Vec<Fx>) {
+        if !self.timer {
+            self.live.poll();
+        }
+        match export::write(&self.snap, &self.live, &self.plans) {
+            Ok((path, rows)) => {
+                self.ui.notify(format!("SAVED {rows} ROWS TO DOWNLOADS"));
+                fx.push(Fx::Reveal(path));
+            }
+            Err(e) => self.ui.notify(e),
+        }
+    }
+
     fn move_sel(&mut self, delta: i32) {
         self.auto_sel = false;
-        let order = ui::order(&self.snap);
+        let order = self.order();
         if order.is_empty() {
             return;
         }
@@ -496,6 +597,7 @@ impl App {
         self.ui.help = false;
         self.ui.editor = None;
         fx.push(self.placement(keep_bottom));
+        fx.push(Fx::Opacity(self.ui.alpha()));
     }
 
     fn set_zoom(&mut self, z: u32, fx: &mut Vec<Fx>) {
@@ -560,6 +662,7 @@ impl App {
             Act::EdSave => self.editor_save(),
             Act::EdRemove => self.editor_remove(),
             Act::EdCancel => self.ui.editor = None,
+            Act::Hide => self.toggle_hide(),
             Act::Key(c) => self.chr(c, fx),
         }
     }
@@ -573,11 +676,23 @@ impl App {
             'c' => self.toggle_mini(fx),
             'p' => self.act(Act::Pin, fx),
             't' => self.ui.theme = (self.ui.theme + 1) % ui::THEMES.len(),
-            's' => self.ui.scan = !self.ui.scan,
+            's' => {
+                // Same frame, different picture: needs a full repaint.
+                self.ui.scan = !self.ui.scan;
+                self.invalidate_all();
+            }
             'h' | '?' => self.ui.help = !self.ui.help && !self.ui.mini,
             'l' if !self.ui.mini => self.open_editor(),
             'm' => self.plans.default_day = self.plans.default_day % 28 + 1,
             'x' => self.ui.close_to_tray = !self.ui.close_to_tray,
+            'v' if !self.ui.mini => self.toggle_show_hidden(),
+            ui::KEY_HIDE if !self.ui.mini => self.toggle_hide(),
+            'e' => self.export(fx),
+            'o' => {
+                let o = self.ui.next_opacity();
+                fx.push(Fx::Opacity(o));
+                self.ui.notify(format!("OPACITY {o}%"));
+            }
             'r' => {
                 let _ = self.tx.send(Cmd::Full);
             }
@@ -626,6 +741,7 @@ impl App {
                 VK_HOME => self.move_sel(-10_000),
                 VK_END => self.move_sel(10_000),
                 VK_RETURN | VK_RIGHT => self.open_selected(),
+                VK_DELETE => self.toggle_hide(),
                 _ => {}
             },
             View::Detail => match vk {
@@ -643,6 +759,7 @@ impl App {
                 VK_END => self.step(100),
                 VK_UP => self.move_sel(-1),
                 VK_DOWN => self.move_sel(1),
+                VK_DELETE => self.toggle_hide(),
                 _ => {}
             },
         }
@@ -668,7 +785,7 @@ impl App {
                         if self.ticks % 60 == 0 {
                             self.check_caps();
                         }
-                        self.invalidate_live();
+                        self.invalidate();
                     }
                     TIMER_SLOW => {
                         self.live.poll();
@@ -721,6 +838,7 @@ impl App {
                         }
                     }
                     MENU_PIN => self.act(Act::Pin, fx),
+                    MENU_EXPORT => self.export(fx),
                     MENU_QUIT => fx.push(Fx::Close),
                     _ => return None,
                 }
@@ -782,7 +900,7 @@ impl App {
                 if self.ui.help {
                     match hit {
                         Some(Act::Key(c)) => {
-                            if !matches!(c, 't' | 's' | 'z' | 'p' | 'm' | 'x') {
+                            if !matches!(c, 't' | 's' | 'z' | 'p' | 'm' | 'x' | 'o' | 'v') {
                                 self.ui.help = false;
                             }
                             if c == 'l' {
@@ -811,7 +929,7 @@ impl App {
                 if !self.ui.mini && !self.ui.help && self.ui.editor.is_none() {
                     match self.ui.view {
                         View::Main => {
-                            let n = self.snap.nets.len().saturating_sub(ui::ROWS);
+                            let n = self.order().len().saturating_sub(ui::ROWS);
                             self.ui.scroll = (self.ui.scroll as i32 + d).clamp(0, n as i32) as usize;
                         }
                         View::Detail if self.ui.tab != Tab::Apps => self.step(-d),
@@ -890,6 +1008,8 @@ impl App {
                     close_to_tray: self.ui.close_to_tray,
                     cycle_day: self.plans.default_day,
                     tray_hint: self.tray_hint,
+                    opacity: self.ui.opacity,
+                    opacity_mini: self.ui.opacity_mini,
                 }
                 .save();
                 if !self.snap.busy && !self.snap.nets.is_empty() {
@@ -915,6 +1035,7 @@ fn tray_menu(hwnd: HWND, x: i32, y: i32, visible: bool, pinned: bool, mini: bool
         let _ = AppendMenuW(menu, MF_STRING, MENU_SHOW, if visible { w!("Hide NETMON") } else { w!("Show NETMON") });
         let _ = AppendMenuW(menu, check(mini), MENU_MINI, w!("Mini mode"));
         let _ = AppendMenuW(menu, check(pinned), MENU_PIN, w!("Pin on top"));
+        let _ = AppendMenuW(menu, MF_STRING, MENU_EXPORT, w!("Export usage to CSV"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, MENU_QUIT, w!("Quit NETMON"));
         let _ = SetForegroundWindow(hwnd);
@@ -959,11 +1080,35 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 Fx::Hide => {
                     let _ = ShowWindow(hwnd, SW_HIDE);
                 }
+                Fx::Opacity(o) => set_opacity(hwnd, o),
+                Fx::Reveal(p) => export::reveal(&p),
                 Fx::TrayMenu { x, y, visible, pinned, mini } => tray_menu(hwnd, x, y, visible, pinned, mini),
             }
         }
     }
     r.unwrap_or_else(|| unsafe { DefWindowProcW(hwnd, msg, wp, lp) })
+}
+
+/// See-through window. At 100 % the window is a plain opaque one again, so
+/// the default costs exactly what it did before; below that Windows' own
+/// compositor blends it, which needs no extra drawing from us.
+fn set_opacity(hwnd: HWND, pct: u8) {
+    unsafe {
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let layered = ex & WS_EX_LAYERED.0 as isize != 0;
+        if pct >= 100 {
+            if layered {
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & !(WS_EX_LAYERED.0 as isize));
+                let _ = RedrawWindow(Some(hwnd), None, None, RDW_ERASE | RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
+            }
+        } else {
+            if !layered {
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED.0 as isize);
+            }
+            let alpha = (pct as u32 * 255 / 100) as u8;
+            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_ALPHA);
+        }
+    }
 }
 
 /// Opt the whole process into EcoQoS: Windows runs it on efficient cores at
@@ -1073,6 +1218,7 @@ fn run(start_hidden: bool) {
             screen: Vec::new(),
             full_paint: std::cell::Cell::new(true),
             rows: Vec::new(),
+            shown: Vec::new(),
             tx,
             inbox,
             plans: plan::Plans::load(st.cycle_day),
@@ -1107,6 +1253,7 @@ fn run(start_hidden: bool) {
         app.tray_add();
         APP.with(|c| *c.borrow_mut() = Some(app));
 
+        set_opacity(hwnd, if st.mini { st.opacity_mini } else { st.opacity });
         let after = if st.pin { HWND_TOPMOST } else { HWND_NOTOPMOST };
         let _ = SetWindowPos(hwnd, Some(after), x, y, w, h, SWP_NOACTIVATE);
         if !start_hidden {
@@ -1167,7 +1314,7 @@ fn anonymize(snap: &mut Snapshot) {
         "Web Browser", "Game Launcher", "AI Assistant", "Music Streaming", "Code Editor", "Video Calls",
         "Cloud Drive", "Windows (system)", "Chat App", "Photo Backup",
     ];
-    let order = ui::order(snap);
+    let order = ui::order(snap, &plan::Plans::empty(1), true);
     let mut k = 0;
     for &i in &order {
         let n = &mut snap.nets[i];
@@ -1239,7 +1386,11 @@ fn snapshot(dir: &str, demo: bool) {
     let mut plans = plan::Plans::empty(1);
     let mut ui = ui::Ui::new(&settings::Settings::default());
     ui.hotkey_ok = true;
-    let order = ui::order(&snap);
+    let order = ui::order(&snap, &plans, true);
+    // Two quiet networks hidden, as someone tidying the list would.
+    for &i in order.iter().rev().take(2) {
+        plans.toggle_hidden(&snap.nets[i].id());
+    }
     ui.sel = order.first().map(|&i| snap.nets[i].id());
     if let Some(&i) = order.first() {
         let n = &snap.nets[i];
@@ -1269,17 +1420,19 @@ fn snapshot(dir: &str, demo: bool) {
         help: bool,
         editor: bool,
         theme: usize,
+        all: bool,
     }
     let shots = [
-        Shot { name: "main", view: View::Main, tab: Tab::Days, mini: false, help: false, editor: false, theme: 0 },
-        Shot { name: "detail", view: View::Detail, tab: Tab::Days, mini: false, help: false, editor: false, theme: 0 },
-        Shot { name: "months", view: View::Detail, tab: Tab::Months, mini: false, help: false, editor: false, theme: 0 },
-        Shot { name: "apps", view: View::Detail, tab: Tab::Apps, mini: false, help: false, editor: false, theme: 0 },
-        Shot { name: "cap", view: View::Detail, tab: Tab::Days, mini: false, help: false, editor: true, theme: 0 },
-        Shot { name: "help", view: View::Main, tab: Tab::Days, mini: false, help: true, editor: false, theme: 0 },
-        Shot { name: "mini", view: View::Main, tab: Tab::Days, mini: true, help: false, editor: false, theme: 0 },
-        Shot { name: "amber", view: View::Main, tab: Tab::Days, mini: false, help: false, editor: false, theme: 1 },
-        Shot { name: "ice_months", view: View::Detail, tab: Tab::Months, mini: false, help: false, editor: false, theme: 2 },
+        Shot { name: "main", view: View::Main, tab: Tab::Days, mini: false, help: false, editor: false, theme: 0, all: false },
+        Shot { name: "detail", view: View::Detail, tab: Tab::Days, mini: false, help: false, editor: false, theme: 0, all: false },
+        Shot { name: "months", view: View::Detail, tab: Tab::Months, mini: false, help: false, editor: false, theme: 0, all: false },
+        Shot { name: "apps", view: View::Detail, tab: Tab::Apps, mini: false, help: false, editor: false, theme: 0, all: false },
+        Shot { name: "cap", view: View::Detail, tab: Tab::Days, mini: false, help: false, editor: true, theme: 0, all: false },
+        Shot { name: "main_all", view: View::Main, tab: Tab::Days, mini: false, help: false, editor: false, theme: 0, all: true },
+        Shot { name: "help", view: View::Main, tab: Tab::Days, mini: false, help: true, editor: false, theme: 0, all: false },
+        Shot { name: "mini", view: View::Main, tab: Tab::Days, mini: true, help: false, editor: false, theme: 0, all: false },
+        Shot { name: "amber", view: View::Main, tab: Tab::Days, mini: false, help: false, editor: false, theme: 1, all: false },
+        Shot { name: "ice_months", view: View::Detail, tab: Tab::Months, mini: false, help: false, editor: false, theme: 2, all: false },
     ];
     for s in shots {
         ui.view = s.view;
@@ -1287,6 +1440,8 @@ fn snapshot(dir: &str, demo: bool) {
         ui.mini = s.mini;
         ui.help = s.help;
         ui.theme = s.theme;
+        ui.show_hidden = s.all;
+        ui.scroll = if s.all { 99 } else { 0 };
         ui.day = DAYS - 1;
         ui.month = 11;
         ui.editor = if s.editor {
@@ -1301,7 +1456,7 @@ fn snapshot(dir: &str, demo: bool) {
         gfx::upscale(&c, 2, true, &mut out);
         let _ = write_bmp(&dir.join(format!("{}.bmp", s.name)), (c.w * 2) as usize, (c.h * 2) as usize, &out);
     }
-    wk.log.push(format!("render+upscale 9 frames: {} us", t.elapsed().as_micros()));
+    wk.log.push(format!("render+upscale 10 frames: {} us", t.elapsed().as_micros()));
     ui.view = View::Main;
     ui.mini = false;
     ui.help = false;
@@ -1318,6 +1473,10 @@ fn snapshot(dir: &str, demo: bool) {
     }
     wk.log.push(format!("main view: render {} us, upscale x2 {} us (per frame)", r, t.elapsed().as_micros() / 100));
     wk.log.push(format!("tray tip: {}", ui::tray_tip(&snap, &live, &plans).replace('\n', " | ")));
+    let t = Instant::now();
+    let (csv, rows) = export::csv(&snap, &live, &plans);
+    let _ = std::fs::write(dir.join("usage.csv"), csv);
+    wk.log.push(format!("csv: {rows} rows in {} us", t.elapsed().as_micros()));
     let _ = std::fs::write(dir.join("log.txt"), wk.log.join("\n"));
 }
 

@@ -4,7 +4,7 @@
 ; Installs per-user (no admin prompt) into %LOCALAPPDATA%\Programs\NETMON.
 
 #define MyAppName "NETMON"
-#define MyAppVersion "0.2.0"
+#define MyAppVersion "0.3.0"
 #define MyAppExe "netmon.exe"
 #define MyAppURL "https://github.com/skywalker20006/netmon"
 #ifndef ExePath
