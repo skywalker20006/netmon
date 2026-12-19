@@ -6,9 +6,10 @@
 <p align="center"><b>See exactly where your data goes.</b></p>
 
 <p align="center">
-  A tiny, battery-friendly data usage monitor for Windows laptops: every WiFi, Ethernet
-  and USB-tethered network you've used, with today, last 7 days and this month, data caps
-  with alerts, per-app usage and a live speed view, in a pixel-terminal look.
+  A tiny data usage monitor for Windows laptops that goes easy on your battery. It covers
+  every WiFi, Ethernet and USB tethered network you've used, with today, last 7 days and
+  this month, data caps with alerts, usage by app and a live speed view, all in a retro
+  pixel terminal look.
 </p>
 
 <p align="center">
@@ -26,10 +27,10 @@
 
 <p align="center">
   <img src="docs/screenshots/main.png" width="49%" alt="Main view: live speed and every saved network, with a data cap bar">
-  <img src="docs/screenshots/detail.png" width="49%" alt="Detail view: totals, data cap and a 30-day daily chart">
+  <img src="docs/screenshots/detail.png" width="49%" alt="Detail view: totals, data cap and a daily chart of the last 30 days">
 </p>
 <p align="center">
-  <img src="docs/screenshots/apps.png" width="49%" alt="Per-app usage for a network">
+  <img src="docs/screenshots/apps.png" width="49%" alt="Usage by app for a network">
   <img src="docs/screenshots/months.png" width="49%" alt="Monthly history">
 </p>
 <p align="center">
@@ -40,43 +41,43 @@
 
 From the [latest release](https://github.com/skywalker20006/netmon/releases/latest), pick one:
 
-- **`NETMON-Setup-<version>.exe`** (recommended) installs NETMON like any other app. You
+* **`NETMON-Setup-<version>.exe`** (recommended) installs NETMON like any other app. You
   get a Start menu entry, an optional desktop icon, an optional "start in the tray when
   I sign in", and an uninstaller in Settings → Apps. It installs just for you, so there's
   no admin prompt.
-- **`netmon.exe`** is the portable version: a single ~510 KB file you can run from
+* **`netmon.exe`** is the portable version: a single ~510 KB file you can run from
   anywhere, with nothing installed.
 
-Neither file is code-signed, so the first time you run one, Windows SmartScreen may say
+Neither file is digitally signed, so the first time you run one, Windows SmartScreen may say
 "Windows protected your PC". Click **More info → Run anyway**, or build it yourself
 (see below).
 
 ## Features
 
-- **Every saved network:** WiFi, plus Ethernet, USB tethering and Bluetooth tethering,
+* **Every saved network:** WiFi, plus Ethernet, USB tethering and Bluetooth tethering,
   with data used **today**, over the **last 7 days** and **this month**. Virtual
-  adapters (VPNs, Hyper-V, VirtualBox…) are left out so nothing is counted twice.
-- **Data caps with alerts.** Give any network a daily or monthly cap (press `L`). Its
+  adapters (VPNs, VMware, VirtualBox…) are left out so nothing is counted twice.
+* **Data caps with alerts.** Give any network a daily or monthly cap (press `L`). Its
   row gets a fill bar that turns amber at 80% and red at 100%, and Windows shows a
   notification the first time each is crossed in a cycle.
-- **Billing-cycle months.** "This month" can start on the day your plan resets (the 1st
+* **Billing cycle months.** "This month" can start on the day your plan resets (the 1st
   to the 28th), set per network or as a default (`M`).
-- **Detail page** for each network, with three tabs:
-  - **Days:** a 30-day daily chart; hover or ←/→ to inspect any day.
-  - **Months:** monthly totals. Windows keeps 60 days of history, and NETMON archives
+* **Detail page** for each network, with three tabs:
+  * **Days:** a daily chart of the last 30 days; hover or ←/→ to inspect any day.
+  * **Months:** monthly totals. Windows keeps 60 days of history, and NETMON archives
     older days itself, so this grows into a full year.
-  - **Apps:** which apps used the data (today, 7 days, this month or 30 days).
-- **Metered badge** when Windows treats a network as metered.
-- **Live view** of the active connection: download and upload speed, a scrolling scope
+  * **Apps:** which apps used the data (today, 7 days, this month or 30 days).
+* **Metered badge** when Windows treats a network as metered.
+* **Live view** of the active connection: download and upload speed, a scrolling scope
   graph, session totals, and a "today" figure that ticks up in real time.
-- **System tray.** The × button hides NETMON to the tray (switchable with `X`). The tray
-  icon's tooltip shows today's total and cap; click it to show or hide, right-click for
-  a menu.
-- **Global hotkey** `Ctrl+Alt+N` shows or hides it from anywhere.
-- **Mini mode** (`C`) collapses it into a one-line bar with speeds, today's total, cap
-  percentage and a sparkline.
-- Retro look: hand-drawn 5×7 pixel font, hard-edged pixels, optional CRT scanlines,
-  three phosphor themes (green, amber, ice).
+* **System tray.** The × button hides NETMON to the tray (switchable with `X`). The tray
+  icon's tooltip shows today's total and cap; click it to show or hide, or right click
+  it for a menu.
+* **Global hotkey** `Ctrl+Alt+N` shows or hides it from anywhere.
+* **Mini mode** (`C`) collapses it into a single slim bar with speeds, today's total,
+  cap percentage and a sparkline.
+* Retro look: a hand drawn 5×7 pixel font, crisp square pixels, optional CRT scanlines
+  and three phosphor themes (green, amber, ice).
 
 <p>
   <img src="docs/screenshots/cap.png" width="49%" alt="Data cap editor">
@@ -118,57 +119,57 @@ ISCC installer\netmon.iss
 | P | pin on top |
 | T | cycle theme |
 | S | scanlines on/off |
-| Z, + / − | pixel size |
+| Z, Plus, Minus | pixel size |
 | M | default day months start on |
 | X | × button: hide to tray or quit |
-| R | re-read all networks |
+| R | refresh all networks |
 | Ctrl+Alt+N | show / hide from anywhere |
 | H | help |
 | Q | quit |
 
-Drag the title bar to move the window. Title-bar buttons: `?` help, `◇` pin,
+Drag the title bar to move the window. Its buttons: `?` help, `◇` pin,
 `▾` mini mode, `_` minimise, `×` close (to the tray by default). Settings live in
 `%LOCALAPPDATA%\netmon\settings.ini`, and caps in `plans.txt` next to it.
 
 ## Where the numbers come from
 
-- **History** comes from Windows' own per-network usage records
+* **History** comes from the usage records Windows keeps for each network
   (`ConnectionProfile.GetNetworkUsageAsync`), the same data as Settings → Network &
   internet → Data usage. So it includes usage from before NETMON was installed, as far
   back as Windows keeps it (60 days). Older days are kept in NETMON's own archive.
-- **Per-app usage** comes from the same records
+* **Usage by app** comes from the same records
   (`ConnectionProfile.GetAttributedNetworkUsageAsync`). App names are read from each
   exe's own description.
-- **Live speed** comes from the active adapter's byte counters (`GetIfEntry2`).
-- **Today** for the connected network = Windows' figure + adapter bytes counted since
+* **Live speed** comes from the active adapter's byte counters (`GetIfEntry2`).
+* **Today** for the connected network = Windows' figure + adapter bytes counted since
   that figure was read. In testing, the two sources agreed to within about 3%.
 
 ## Battery
 
-- No GPU and no UI framework. It is raw Win32 plus a software renderer drawing about
+* No GPU and no UI framework. It is raw Win32 plus a software renderer drawing about
   66k logical pixels, which takes ~0.03 ms to draw and ~0.1 ms to upscale per frame.
-- One repaint per second on a *coalescable* timer, so Windows can batch the wakeup
+* One repaint per second on a *coalescable* timer, so Windows can batch the wakeup
   with others. Each second only the parts that change (the live strip, the connected
   network's row and the clock) are redrawn and handed to the compositor; the rest of
   the window is left alone until its data changes. Nothing runs at all while it's hidden in the tray, minimised, or the
   display is off. The only exception: if you've set a data cap, it checks once every
   5 minutes while hidden, so alerts still arrive.
-- Asking Windows for usage history is slow (~0.5 s of system-service time per
+* Asking Windows for usage history is slow (~0.5 s of system service time per
   network), so:
-  - all networks are read only at startup, when saved networks change, or when you
+  * all networks are read only at startup, when saved networks change, or when you
     press `R`;
-  - after that, only the connected network is re-read, every 10 minutes or when you
+  * after that, only the connected network is read again, every 10 minutes or when you
     join or leave a network;
-  - per-app usage is read only when you open the Apps tab, and kept for 5 minutes;
-  - everything is cached in `%LOCALAPPDATA%\netmon\usage.bin`, so startup shows data
+  * usage by app is read only when you open the Apps tab, and kept for 5 minutes;
+  * everything is cached in `%LOCALAPPDATA%\netmon\usage.bin`, so startup shows data
     instantly.
-- The tray tooltip is only refreshed when you hover the icon, and the global hotkey is
+* The tray tooltip is only refreshed when you hover the icon, and the global hotkey is
   handled by Windows, so neither costs anything while idle.
-- The process runs in Windows' EcoQoS "efficiency mode", and the worker thread runs in
+* The process runs in Windows' EcoQoS "efficiency mode", and the worker thread runs in
   background mode.
 
 Measured on a laptop with 19 saved networks (release build, exact CPU cycle counts
-over 2-minute runs, alternating with v0.1.0): while visible, v0.2 averages about 51 ms
+over runs of 2 minutes, alternating with v0.1.0): while visible, v0.2 averages about 51 ms
 of CPU per minute (~0.04% of one core) against 65 ms for v0.1.0. It uses 0 ms of CPU
 while hidden in the tray or minimised, and about 5 MB of private memory.
 
